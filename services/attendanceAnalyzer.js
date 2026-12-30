@@ -46,23 +46,55 @@ const isOfficeDepartment = (department) => {
   );
 };
 
+const isPoliklinik = (departemen) =>
+  String(departemen || "")
+    .trim()
+    .toUpperCase() === "POLIKLINIK";
+
 // Mengidentifikasi shift berdasarkan jam masuk
-const identifyShift = (time) => {
+
+const identifyShift = (time, department) => {
   const currentMinutes = toMinutes(time);
 
-  for (const [shiftName, shift] of Object.entries(attendanceConfig.shifts)) {
-    const start = toMinutes(shift.identificationStart);
-    const end = toMinutes(shift.identificationEnd);
+  // Tentukan sumber jadwal berdasarkan departemen
+  const schedules = isPoliklinik(department)
+    ? attendanceConfig.poliklinik
+    : attendanceConfig.shifts;
 
-    if (currentMinutes >= start && currentMinutes <= end) {
-      return {
-        nama: shiftName,
-        ...shift,
-      };
-    }
+  const candidates = Object.entries(schedules)
+    .filter(([_, shift]) => {
+      const start = toMinutes(shift.identificationStart);
+      const end = toMinutes(shift.identificationEnd);
+
+      return currentMinutes >= start && currentMinutes <= end;
+    })
+    .map(([shiftName, shift]) => ({
+      nama: shiftName,
+      ...shift,
+    }));
+
+  // Tidak ada jadwal yang cocok
+  if (candidates.length === 0) return null;
+
+  // Jika hanya satu jadwal yang cocok
+  if (candidates.length === 1) return candidates[0];
+
+  // Jika jadwal bertumpuk, pilih jadwal dengan jam masuk terdekat
+  candidates.sort(
+    (a, b) =>
+      Math.abs(currentMinutes - toMinutes(a.start)) -
+      Math.abs(currentMinutes - toMinutes(b.start)),
+  );
+
+  // Jika jaraknya sama, jangan menebak
+  if (
+    Math.abs(currentMinutes - toMinutes(candidates[0].start)) ===
+    Math.abs(currentMinutes - toMinutes(candidates[1].start))
+  ) {
+    return null;
   }
 
-  return null;
+  return candidates[0];
 };
 
 // Menghitung keterlambatan
@@ -114,7 +146,7 @@ export const identifySchedule = (attendance) => {
     };
   }
 
-  const shift = identifyShift(waktuMasuk);
+  const shift = identifyShift(waktuMasuk, attendance.departemen);
 
   if (!shift) {
     return {
@@ -150,9 +182,13 @@ const identifyPulangSchedule = (attendance) => {
   const actual = toMinutes(waktuPulang);
   const maxOvertimeMinutes = attendanceConfig.pairing.maxOvertimeHours * 60;
 
+  // Pilih sumber jadwal berdasarkan departemen
+  const schedules = isPoliklinik(attendance.departemen)
+    ? attendanceConfig.poliklinik
+    : attendanceConfig.shifts;
+
   // Departemen kantor
   if (isOfficeDepartment(attendance.departemen)) {
-    // Jam ini lebih mungkin merupakan absensi masuk yang salah tombol
     if (actual < toMinutes("12:00")) {
       return {
         shift: "kantor",
@@ -185,19 +221,17 @@ const identifyPulangSchedule = (attendance) => {
     };
   }
 
-  // Departemen non-kantor
-  const candidates = Object.entries(attendanceConfig.shifts).map(
-    ([shiftName, shift]) => {
-      const difference = getTimeDifference(waktuPulang, shift.end);
+  // Departemen shift dan poliklinik
+  const candidates = Object.entries(schedules).map(([shiftName, shift]) => {
+    const difference = getTimeDifference(waktuPulang, shift.end);
 
-      return {
-        shift: shiftName,
-        jadwal: shift,
-        difference,
-        distance: Math.abs(difference),
-      };
-    },
-  );
+    return {
+      shift: shiftName,
+      jadwal: shift,
+      difference,
+      distance: Math.abs(difference),
+    };
+  });
 
   candidates.sort((a, b) => a.distance - b.distance);
 
@@ -396,7 +430,7 @@ export const buildWorkSessions = (logs) => {
         })
         .filter(
           (candidate) =>
-            candidate.difference <=
+            Math.abs(candidate.difference) <=
             attendanceConfig.pairing.maxOvertimeHours * 60,
         )
         .sort((a, b) => a.distance - b.distance);
