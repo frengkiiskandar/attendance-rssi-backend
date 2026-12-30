@@ -6,6 +6,7 @@ export const attendanceConfig = {
   office: {
     start: "08:00",
     end: "16:00",
+    saturdayEnd: "12:00",
   },
 
   // Jam kerja karyawan shift
@@ -55,7 +56,7 @@ export const attendanceConfig = {
     },
   },
 
-    // Jam kerja karyawan kebersihan
+  // Jam kerja karyawan kebersihan
   kebersihan: {
     pagi: {
       start: "06:00",

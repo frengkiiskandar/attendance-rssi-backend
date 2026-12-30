@@ -51,6 +51,19 @@ const isPoliklinik = (departemen) =>
     .trim()
     .toUpperCase() === "POLIKLINIK";
 
+const getOfficeSchedule = (attendance) => {
+  const date = parseAttendanceDate(attendance.waktuAbsensi);
+
+  const isSaturday = date.getDay() === 6;
+
+  return {
+    ...attendanceConfig.office,
+    end: isSaturday
+      ? attendanceConfig.office.saturdayEnd
+      : attendanceConfig.office.end,
+  };
+};
+
 // Mengidentifikasi shift berdasarkan jam masuk
 
 const identifyShift = (time, department) => {
@@ -140,7 +153,7 @@ export const identifySchedule = (attendance) => {
 
     return {
       shift: "kantor",
-      jadwal: attendanceConfig.office,
+      jadwal: getOfficeSchedule(attendance),
       ...calculateLateness(waktuMasuk, attendanceConfig.office.start),
       perluPemeriksaan: false,
     };
@@ -189,7 +202,9 @@ const identifyPulangSchedule = (attendance) => {
 
   // Departemen kantor
   if (isOfficeDepartment(attendance.departemen)) {
-    if (actual < toMinutes("12:00")) {
+    const officeSchedule = getOfficeSchedule(attendance);
+
+    if (actual < toMinutes(officeSchedule.end) - 240) {
       return {
         shift: "kantor",
         status: "Cek catatan masuk",
@@ -197,11 +212,7 @@ const identifyPulangSchedule = (attendance) => {
         keterangan: "Cek catatan masuk",
       };
     }
-
-    const difference = getTimeDifference(
-      waktuPulang,
-      attendanceConfig.office.end,
-    );
+    const difference = getTimeDifference(waktuPulang, officeSchedule.end);
 
     if (difference > maxOvertimeMinutes) {
       return {
@@ -428,11 +439,11 @@ export const buildWorkSessions = (logs) => {
             distance: Math.abs(difference),
           };
         })
-        .filter(
-          (candidate) =>
-            Math.abs(candidate.difference) <=
-            attendanceConfig.pairing.maxOvertimeHours * 60,
-        )
+        // .filter(
+        //   (candidate) =>
+        //     Math.abs(candidate.difference) <=
+        //     attendanceConfig.pairing.maxOvertimeHours * 60,
+        // )
         .sort((a, b) => a.distance - b.distance);
 
       const selected = candidates[0];
@@ -441,10 +452,15 @@ export const buildWorkSessions = (logs) => {
         const item = selected.item;
         item.matched = true;
 
+        const maxDifference = attendanceConfig.pairing.maxOvertimeHours * 60;
+
+        const perluPemeriksaan = Math.abs(selected.difference) > maxDifference;
+
         const pulangSchedule = {
           shift: item.schedule.shift,
-          status:
-            selected.difference < 0
+          status: perluPemeriksaan
+            ? "Cek catatan pulang"
+            : selected.difference < 0
               ? `Pulang lebih cepat ${Math.abs(selected.difference)} menit`
               : "Normal",
           menitPulangCepat: Math.max(0, -selected.difference),
@@ -456,7 +472,7 @@ export const buildWorkSessions = (logs) => {
             pulang,
             schedule: item.schedule,
             pulangSchedule,
-            keterangan: "Lengkap",
+            keterangan: perluPemeriksaan ? "Cek catatan pulang" : "Lengkap",
           }),
         );
       } else {
